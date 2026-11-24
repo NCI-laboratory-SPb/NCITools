@@ -72,7 +72,7 @@ def output(
             "header": [
                 "№", "Type", "Confidence score", "D", "H", "A",
                 "D-H (Å)", "H···A (Å)", "D···A (Å)", "Angle (°)",
-                "ρ", "∇²ρ", "ε", "Energy",
+                "ρ, a.u.", "∇²ρ, a.u.", "ε", "Energy (kcal/mol)",
             ],
             "row_func": lambda d, i: [
                 i + 1,
@@ -105,7 +105,7 @@ def output(
             "header": [
                 "№", "Confidence score", "Ring 1", "Ring 2",
                 "Centroid (Å)", "Offset (Å)", "Angle (°)",
-                "ρ", "∇²ρ", "ε",
+                "ρ, a.u.", "∇²ρ, a.u.", "ε",
             ],
             "row_func": lambda d, i: [
                 i + 1,
@@ -124,7 +124,7 @@ def output(
             "header": [
                 "№", "Type", "Confidence score", "X", "H", "Ring",
                 "H···π (Å)", "Angle (°)", "Projection (Å)",
-                "ρ", "∇²ρ", "ε",
+                "ρ, a.u.", "∇²ρ, a.u.", "ε",
             ],
             "row_func": lambda d, i: [
                 i + 1,
@@ -144,7 +144,7 @@ def output(
             "title": "LONE PAIR···π",
             "header": [
                 "№", "Type", "Confidence score", "Atom", "Ring",
-                "Distance (Å)", "Angle (°)", "ρ", "∇²ρ", "ε",
+                "Distance (Å)", "Angle (°)", "ρ, a.u.", "∇²ρ, a.u.", "ε",
             ],
             "row_func": lambda d, i: [
                 i + 1,
@@ -163,7 +163,7 @@ def output(
             "header": [
                 "№", "Type", "Confidence score", "R", "X", "Ring",
                 "X···π (Å)", "Angle (°)", "Angle to normal (°)",
-                "ρ", "∇²ρ", "ε",
+                "ρ, a.u.", "∇²ρ, a.u.", "ε",
             ],
             "row_func": lambda d, i: [
                 i + 1,
@@ -184,7 +184,7 @@ def output(
             "header": [
                 "№", "Type", "Confidence score", "Ion", "Ring",
                 "Distance (Å)", "Angle to normal (°)",
-                "ρ", "∇²ρ", "ε",
+                "ρ, a.u.", "∇²ρ, a.u.", "ε",
             ],
             "row_func": lambda d, i: [
                 i + 1,
@@ -202,7 +202,7 @@ def output(
             "title": "METALLOPHILIC INTERACTIONS",
             "header": [
                 "№", "Type", "Confidence score", "Metal 1", "Metal 2",
-                "Distance (Å)", "ρ", "∇²ρ", "ε",
+                "Distance (Å)", "ρ, a.u.", "∇²ρ, a.u.", "ε",
             ],
             "row_func": lambda d, i: [
                 i + 1,
@@ -218,20 +218,18 @@ def output(
             "key": "carbonyl",
             "title": "CARBONYL n→π*",
             "header": [
-                "№", "Type", "Confidence score", "Donor", "Acceptor C",
-                "C=O", "Distance (Å)", "BD angle (°)", "Angle RAC (°)",
-                "Plane angle (°)", "ρ", "∇²ρ", "ε",
+                "№", "Type", "Confidence score", "Donor Atom", "Acceptor C",
+                "Distance (Å)", "Bürgi–Dunitz angle (°)", "Angle RAC (°)",
+                "ρ, a.u.", "∇²ρ, a.u.", "ε",
             ],
             "row_func": lambda d, i: [
                 i + 1, "n→π*",
                 fmt_confidence(d),
                 atom_number(d, "donor_oxygen"),
                 atom_number(d, "acceptor_carbon"),
-                atom_number(d, "carbonyl_oxygen"),
                 fmt_distance(d, "distance"),
                 fmt_float(d, "burgi_dunitz_angle", 1),
                 fmt_float(d, "angle_rac", 1),
-                fmt_float(d, "plane_angle", 1),
                 fmt_rho(d), fmt_laplacian(d), fmt_ellipticity(d),
             ],
         },
@@ -240,7 +238,7 @@ def output(
             "title": "DIHYDROGEN CONTACTS (H···H)",
             "header": [
                 "№", "Type", "Confidence score", "H 1", "H 2",
-                "D 1", "D 2", "H···H (Å)", "ρ", "∇²ρ", "ε",
+                "D 1", "D 2", "H···H (Å)", "ρ, a.u.", "∇²ρ, a.u.", "ε",
             ],
             "row_func": lambda d, i: [
                 i + 1,
@@ -261,7 +259,7 @@ def output(
             "header": [
                 "№", "Type", "Atom 1", "Atom 2",
                 "Element 1", "Element 2", "Distance (Å)",
-                "ρ", "∇²ρ", "ε",
+                "ρ, a.u.", "∇²ρ, a.u.", "ε",
             ],
             "row_func": lambda d, i: [
                 i + 1, "unclassified",
@@ -278,7 +276,7 @@ def output(
     # Heavy-atom σ-hole sections
     heavy_headers = [
         "№", "Type", "Confidence score", "X", "E", "Nu",
-        "E···Nu (Å)", "Angle (°)", "ρ", "∇²ρ", "ε",
+        "E···Nu (Å)", "Angle (°)", "ρ, a.u.", "∇²ρ, a.u.", "ε",
     ]
     for section in sections:
         if section["key"] in {"XB", "ChB", "PnB", "TetB"}:
@@ -308,9 +306,9 @@ def output(
             interaction_edges = edges_by_type.get(section["key"], [])
             if not interaction_edges:
                 continue
-            f.write("\n" + "=" * 120 + "\n")
+            f.write("\n" + "=" * 160 + "\n")
             f.write(section["title"])
-            f.write("\n" + "=" * 120 + "\n\n")
+            f.write("\n" + "=" * 160 + "\n\n")
 
             rows = [
                 section["row_func"](edge, i)
