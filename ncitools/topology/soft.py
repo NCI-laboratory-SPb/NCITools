@@ -10,8 +10,9 @@ per-family products live here because the geometry implementations are
 embedded in their detector loops.
 
 All thresholds below are the geometry defaults (BONDI radii), so a congruence
-check between the two modules is meaningful.  No threshold is applied here:
-the detectors only store ``confidence_score`` and the report prints it.
+check between the two modules is meaningful.  The detectors apply a
+configurable confidence threshold (default 0.2 in the topology CLI) and
+store the resulting ``confidence_score`` in the report.
 """
 
 from __future__ import annotations

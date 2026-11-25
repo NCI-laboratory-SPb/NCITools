@@ -257,12 +257,12 @@ def output(
             "key": "unclassified",
             "title": "UNCLASSIFIED NON-COVALENT CONTACTS",
             "header": [
-                "№", "Type", "Atom 1", "Atom 2",
+                "№", "Atom 1", "Atom 2",
                 "Element 1", "Element 2", "Distance (Å)",
                 "ρ, a.u.", "∇²ρ, a.u.", "ε",
             ],
             "row_func": lambda d, i: [
-                i + 1, "unclassified",
+                i + 1,
                 atom_number(d, "atom1_num"),
                 atom_number(d, "atom2_num"),
                 d.get("atom1_symbol", "—"),

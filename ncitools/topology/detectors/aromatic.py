@@ -349,12 +349,14 @@ def find_nci_with_aromatic(
     stacking_dist_threshold: float = STACKING_DISTANCE_THRESHOLD,
     offset_threshold: float = STACKING_OFFSET_THRESHOLD,
     skipped: frozenset = frozenset(),
+    confidence_threshold: float = 0.2,
 ) -> nx.Graph:
     """Add aromatic NCI interactions to G.
 
     ``skipped`` disables individual families (``stacking``, ``H-pi``,
     ``n-pi``, ``X-pi``, ``ion-pi``); their BCPs then fall through to the
-    ``unclassified`` detector.
+    ``unclassified`` detector.  Interactions with
+    ``confidence_score < confidence_threshold`` are not added.
     """
     if not bcps:
         return G
@@ -375,6 +377,8 @@ def find_nci_with_aromatic(
             continue
 
         u, v, attrs = result["u"], result["v"], result["attrs"]
+        if attrs.get("confidence_score", 0.0) < confidence_threshold:
+            continue
         # Two BCPs may map onto the same ion/halogen···ring pair; keep the
         # stronger one instead of silently keeping whichever came last.
         if (

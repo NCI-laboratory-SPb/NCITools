@@ -39,14 +39,15 @@ def find_dihydrogen_interactions(
     atoms: List[Tuple[int, np.ndarray]],
     position_tolerance: float = 0.10,
     exclude_geminal: bool = True,
+    confidence_threshold: float = 0.2,
 ) -> nx.Graph:
     """
     Detect dihydrogen (H···H) contacts.
 
-    A BCP whose two atoms are hydrogens that are not covalently bound is the
-    only requirement: the contact may be very weak, so no distance cutoff is
-    applied.  The confidence score is distance-only (a sigmoid centred on
-    the sum of two BONDI hydrogen radii).
+    A BCP between two non-covalently bound hydrogens is required.  No
+    distance cutoff is applied; confidence is distance-only (a sigmoid
+    centred on the sum of two BONDI hydrogen radii).  Interactions with
+    ``confidence_score < confidence_threshold`` are not added.
 
     With ``exclude_geminal`` the two hydrogens must not be attached to
     the same heavy atom: a geminal H-C-H pair is a covalent feature of
@@ -82,6 +83,10 @@ def find_dihydrogen_interactions(
         if exclude_geminal and donor1 is not None and donor1 == donor2:
             continue
 
+        confidence = dihydrogen_score(float(distance))
+        if confidence < confidence_threshold:
+            continue
+
         attrs = {
             "bond_type": "dihydrogen",
             "atom1_num": int(i),
@@ -95,7 +100,7 @@ def find_dihydrogen_interactions(
             "donor1_symbol": None if donor1 is None else symbols[donor1],
             "donor2_symbol": None if donor2 is None else symbols[donor2],
             "distance": float(distance),
-            "confidence_score": dihydrogen_score(float(distance)),
+            "confidence_score": confidence,
         }
         attrs.update(_bcp_properties(bcp))
         G.add_edge(i, j, **attrs)

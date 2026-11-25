@@ -233,6 +233,11 @@ def universal_1_sb(r, contact_type):
 Energy estimation correlations from electron density.
 All functions return energy in kcal/mol.
 """
+
+##################
+# HYDROGEN BONDS #
+##################
+
 def Rozenberg_2014(rho):
     """Energy from electron density ρ (e/bohr³) at BCP.
     Rozenberg, RSC Adv. 2014; returns kcal/mol.
@@ -332,4 +337,8 @@ def correlation_1(rho, contact_type):
 
     else:
         return Emamian_2019(rho)
+
+#######################
+# UNIVERSAL FUNCTIONS #
+#######################
 

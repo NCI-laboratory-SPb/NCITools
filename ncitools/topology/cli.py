@@ -126,6 +126,11 @@ def _print_summary(G: nx.Graph) -> None:
          "covalent-like BCP screening.",
 )
 @click.option(
+    "--confidence", default=0.2, show_default=True,
+    type=click.FloatRange(0.0, 1.0),
+    help="Minimum confidence score to accept an interaction.",
+)
+@click.option(
     "--skip", multiple=True, type=click.Choice(_INTERACTION_TYPES),
     help="Interaction type(s) to skip (repeatable).",
 )
@@ -145,6 +150,7 @@ def topology(
     rho_covalent_threshold,
     require_negative_laplacian,
     tolerance,
+    confidence,
     skip,
 ):
     """
@@ -233,22 +239,30 @@ def topology(
     if not aromatic_families.issubset(skipped):
         G = find_nci_with_aromatic(
             bcps_nci, G, cube.atoms, skipped=frozenset(skipped),
+            confidence_threshold=confidence,
         )
 
     sigma_hole_families = {"HB", "XB", "ChB", "PnB", "TetB"}
     if not sigma_hole_families.issubset(skipped):
         G = find_sigma_hole_interactions(
             bcps_nci, G, cube.atoms, skipped=frozenset(skipped),
+            confidence_threshold=confidence,
         )
 
     if "carbonyl" not in skipped:
-        G = find_carbonyl_interactions(bcps_nci, G, cube.atoms)
+        G = find_carbonyl_interactions(
+            bcps_nci, G, cube.atoms, confidence_threshold=confidence,
+        )
 
     if "metallophilic" not in skipped:
-        G = find_metallophilic_interactions(bcps_nci, G, cube.atoms)
+        G = find_metallophilic_interactions(
+            bcps_nci, G, cube.atoms, confidence_threshold=confidence,
+        )
 
     if "dihydrogen" not in skipped:
-        G = find_dihydrogen_interactions(bcps_nci, G, cube.atoms)
+        G = find_dihydrogen_interactions(
+            bcps_nci, G, cube.atoms, confidence_threshold=confidence,
+        )
 
     if "unclassified" not in skipped:
         G = find_unclassified_interactions(bcps_nci, G, cube.atoms)

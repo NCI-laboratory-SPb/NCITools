@@ -65,6 +65,7 @@ def find_carbonyl_interactions(
     angle_min: float = 90.0,
     angle_max: float = 130.0,
     position_tolerance: float = 0.10,
+    confidence_threshold: float = 0.2,
 ) -> nx.Graph:
     """
     Detect n→π* interactions with a carbonyl C=O.
@@ -75,7 +76,8 @@ def find_carbonyl_interactions(
         Y···C–O angle inside ``angle_min``–``angle_max``
 
     The confidence score mirrors the geometry detector, so the same contact
-    receives the same value in both modules.
+    receives the same value in both modules.  Interactions with
+    ``confidence_score < confidence_threshold`` are not added.
     """
     if not bcps:
         return G
@@ -149,6 +151,8 @@ def find_carbonyl_interactions(
         confidence, angle_rac = carbonyl_score(
             ase, G, donor_oxygen, acceptor_carbon, float(angle),
         )
+        if confidence < confidence_threshold:
+            continue
 
         attrs = {
             "bond_type": "carbonyl",

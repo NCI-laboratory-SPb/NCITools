@@ -27,6 +27,7 @@ def find_metallophilic_interactions(
     G: nx.Graph,
     atoms: List[Tuple[int, np.ndarray]],
     position_tolerance: float = 0.10,
+    confidence_threshold: float = 0.2,
 ) -> nx.Graph:
     """
     Add metallophilic contacts from metal···metal BCPs.
@@ -36,7 +37,8 @@ def find_metallophilic_interactions(
     is sufficient, provided the graph has no covalent or coordination edge
     between them.  No distance or angle gating is applied; the distance and
     the BCP properties are reported and the geometry confidence score is
-    stored on the edge.
+    stored on the edge.  Interactions with
+    ``confidence_score < confidence_threshold`` are not added.
     """
     if not bcps:
         return G
@@ -67,6 +69,10 @@ def find_metallophilic_interactions(
 
         distance = norm(coordinates[i] - coordinates[j]) * BOHR_TO_ANGSTROM
 
+        confidence = metallophilic_score(float(distance), symbols[i], symbols[j])
+        if confidence < confidence_threshold:
+            continue
+
         attrs = {
             "bond_type": "metallophilic",
             "metal_1": int(i),
@@ -74,9 +80,7 @@ def find_metallophilic_interactions(
             "metal_sym_1": symbols[i],
             "metal_sym_2": symbols[j],
             "distance": float(distance),
-            "confidence_score": metallophilic_score(
-                float(distance), symbols[i], symbols[j],
-            ),
+            "confidence_score": confidence,
         }
         attrs.update(_bcp_properties(bcp))
         G.add_edge(i, j, **attrs)

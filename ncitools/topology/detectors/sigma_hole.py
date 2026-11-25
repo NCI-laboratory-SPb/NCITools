@@ -11,6 +11,7 @@ from scipy.spatial import cKDTree
 from tqdm import tqdm
 
 from ncitools.constants import BOHR_TO_ANGSTROM, ANGSTROM_TO_BOHR, BONDI
+from ncitools.geometry.detectors._common import vdw_radius
 from ncitools.utils import get_symbol
 
 from ..soft import (
@@ -33,6 +34,7 @@ def find_sigma_hole_interactions(
     atoms: List[Tuple[int, np.ndarray]],
     position_tolerance: float = 0.10,
     skipped: frozenset = frozenset(),
+    confidence_threshold: float = 0.2,
 ) -> nx.Graph:
     """
     Add HB / XB / ChB / PnB / TetB interactions from BCPs.
@@ -40,7 +42,8 @@ def find_sigma_hole_interactions(
     BCPs whose position is already represented in the graph
     (e.g. by the aromatic detector) are skipped.  Families listed in
     ``skipped`` are ignored, so their BCPs fall through to the
-    ``unclassified`` detector.
+    ``unclassified`` detector.  Interactions with
+    ``confidence_score < confidence_threshold`` are not added.
     """
     if not bcps:
         return G
@@ -102,6 +105,8 @@ def find_sigma_hole_interactions(
             confidence, angle_xay = sigma_hole_score(
                 ase, G, h_idx, acceptor_idx, hb_angle, HB_ANGLE_THRESHOLD,
             )
+            if confidence < confidence_threshold:
+                continue
 
             attrs = {
                 "bond_type": "HB",
@@ -125,10 +130,8 @@ def find_sigma_hole_interactions(
         distance = norm(
             coordinates[atom1_idx] - coordinates[atom2_idx]
         ) * BOHR_TO_ANGSTROM
-        r1 = BONDI.get(symbol1, None)
-        r2 = BONDI.get(symbol2, None)
-        if r1 is None or r2 is None:
-            continue
+        r1 = vdw_radius(symbol1, BONDI)
+        r2 = vdw_radius(symbol2, BONDI)
 
         d1 = norm(
             coordinates[atom1_idx] - np.asarray(bcp["position"])
@@ -180,6 +183,8 @@ def find_sigma_hole_interactions(
             ase, G, electrophile_idx, nucleophile_idx,
             contact_angle, SIGMA_HOLE_ANGLE_THRESHOLD,
         )
+        if confidence < confidence_threshold:
+            continue
 
         attrs = {
             "bond_type": bond_type,
