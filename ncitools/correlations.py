@@ -338,6 +338,16 @@ def correlation_1(rho, contact_type):
     else:
         return Emamian_2019(rho)
 
+
+#################
+# HALOGEN BONDS #
+#################
+
+def xb_qtaim_1(rho):
+    pass
+
+
+
 #######################
 # UNIVERSAL FUNCTIONS #
 #######################
