@@ -102,7 +102,8 @@ def _lp_for_one_neighbor(symbol, u1, sec_vecs=None):
             w = sec_vecs[0]
             w_perp = w - np.dot(w, u1) * u1
             w_norm = np.linalg.norm(w_perp)
-            if w_norm > 1e-4:
+            w_len = np.linalg.norm(w)
+            if w_len > 1e-8 and w_norm / w_len > SIN_PLANAR_TOL:
                 p_hat = w_perp / w_norm
 
         elif m == 2:
@@ -110,7 +111,8 @@ def _lp_for_one_neighbor(symbol, u1, sec_vecs=None):
             for w in sec_vecs:
                 w_perp = w - np.dot(w, u1) * u1
                 w_norm = np.linalg.norm(w_perp)
-                if w_norm > 1e-4:
+                w_len = np.linalg.norm(w)
+                if w_len > 1e-8 and w_norm / w_len > SIN_PLANAR_TOL:
                     p_hats.append(w_perp / w_norm)
 
             # Coplanar sp2 check: orthogonal projections must oppose each other within ANGLE_TOL_DEG
