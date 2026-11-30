@@ -42,7 +42,7 @@ def find_sigma_hole_interactions(
     BCPs whose position is already represented in the graph
     (e.g. by the aromatic detector) are skipped.  Families listed in
     ``skipped`` are ignored, so their BCPs fall through to the
-    ``unclassified`` detector.  Interactions with
+    ``unrecognised`` fallback detector.  Interactions with
     ``confidence_score < confidence_threshold`` are not added.
     """
     if not bcps:

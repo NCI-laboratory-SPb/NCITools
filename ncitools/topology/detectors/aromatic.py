@@ -355,7 +355,7 @@ def find_nci_with_aromatic(
 
     ``skipped`` disables individual families (``stacking``, ``H-pi``,
     ``n-pi``, ``X-pi``, ``ion-pi``); their BCPs then fall through to the
-    ``unclassified`` detector.  Interactions with
+    ``unrecognised`` fallback detector.  Interactions with
     ``confidence_score < confidence_threshold`` are not added.
     """
     if not bcps:

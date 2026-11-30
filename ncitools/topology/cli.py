@@ -36,7 +36,7 @@ from ncitools.topology import (
 _INTERACTION_TYPES = [
     "HB", "XB", "ChB", "PnB", "TetB",
     "stacking", "H-pi", "n-pi", "X-pi", "ion-pi",
-    "metallophilic", "carbonyl", "dihydrogen", "unclassified",
+    "metallophilic", "carbonyl", "dihydrogen", "unrecognised",
 ]
 
 
@@ -264,7 +264,7 @@ def topology(
             bcps_nci, G, cube.atoms, confidence_threshold=confidence,
         )
 
-    if "unclassified" not in skipped:
+    if "unrecognised" not in skipped:
         G = find_unclassified_interactions(bcps_nci, G, cube.atoms)
 
     # ------------------------------------------------------------------ #

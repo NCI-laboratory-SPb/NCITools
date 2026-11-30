@@ -580,7 +580,7 @@ def test_dihydrogen_leaves_already_classified_bcps_alone():
     assert G.edges[1, 3]["bond_type"] == "HB"
 
 
-def test_dihydrogen_prevents_unclassified_fallback():
+def test_dihydrogen_prevents_unrecognised_fallback():
     atoms, G, bcp = _two_methyls(2.2)
 
     G = find_dihydrogen_interactions([bcp], G, atoms)
@@ -588,7 +588,7 @@ def test_dihydrogen_prevents_unclassified_fallback():
 
     assert G.edges[1, 3]["bond_type"] == "dihydrogen"
     assert all(
-        data.get("bond_type") != "unclassified"
+        data.get("bond_type") != "unrecognised"
         for _, _, data in G.edges(data=True)
     )
 
@@ -1052,20 +1052,20 @@ def test_output_renders_new_sections_with_confidence(tmp_path):
         assert expected in text
 
 
-def test_output_unclassified_has_no_confidence_column(tmp_path):
+def test_output_unrecognised_has_no_confidence_column(tmp_path):
     from ncitools.topology.output import output
 
     G = nx.Graph()
     G.add_edge(
         0, 1,
-        bond_type="unclassified",
+        bond_type="unrecognised",
         atom1_num=0, atom2_num=1,
         atom1_symbol="C", atom2_symbol="O",
         distance=3.0, rho=0.004, laplacian=0.01, ellipticity=0.2,
     )
 
-    report = output(G, filename=str(tmp_path / "unclassified"))
+    report = output(G, filename=str(tmp_path / "unrecognised"))
 
     text = open(report, encoding="utf-8").read()
-    assert "UNCLASSIFIED NON-COVALENT CONTACTS" in text
+    assert "UNRECOGNISED NON-COVALENT CONTACTS" in text
     assert "Confidence score" not in text

@@ -254,8 +254,8 @@ def output(
             ],
         },
         {
-            "key": "unclassified",
-            "title": "UNCLASSIFIED NON-COVALENT CONTACTS",
+            "key": "unrecognised",
+            "title": "UNRECOGNISED NON-COVALENT CONTACTS",
             "header": [
                 "№", "Atom 1", "Atom 2",
                 "Element 1", "Element 2", "Distance (Å)",

@@ -1,4 +1,4 @@
-"""Fallback: represent remaining NCI BCPs as unclassified contacts."""
+"""Fallback: represent remaining NCI BCPs as unrecognised contacts."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def find_unclassified_interactions(
     atoms: List[Tuple[int, np.ndarray]],
     position_tolerance: float = 0.10,
 ) -> nx.Graph:
-    """Add remaining NCI BCPs as unclassified contacts."""
+    """Add remaining NCI BCPs as unrecognised contacts."""
     if not bcps:
         return G
 
@@ -39,7 +39,7 @@ def find_unclassified_interactions(
     tree = cKDTree(np.asarray(classified_positions)) if classified_positions else None
     tolerance_bohr = position_tolerance * ANGSTROM_TO_BOHR
 
-    for bcp in tqdm(bcps, desc="Collecting unclassified NCI"):
+    for bcp in tqdm(bcps, desc="Collecting unrecognised NCI"):
         position = np.asarray(bcp["position"])
         if tree is not None:
             dist, _ = tree.query(position, k=1)
@@ -73,7 +73,7 @@ def find_unclassified_interactions(
 
         distance = norm(coordinates[i] - coordinates[j]) * BOHR_TO_ANGSTROM
         attrs = {
-            "bond_type": "unclassified",
+            "bond_type": "unrecognised",
             "atom1_num": int(i),
             "atom2_num": int(j),
             "atom1_symbol": symbols[i],
