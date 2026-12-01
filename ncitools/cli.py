@@ -223,6 +223,18 @@ def geom(input_file, output, angle_tol_hb, angle_tol, confidence,
     # ------------------------------------------------------------------ #
     # Warning detection
     # ------------------------------------------------------------------ #
+    disorder_warnings = atoms.info.get("disorder_warnings", [])
+    if disorder_warnings:
+        click.echo(click.style(
+            "\n[!] Your CIF structure contains fractional occupancy / disorder:",
+            fg="yellow",
+        ))
+        click.echo(
+            "The disorder handling report is written in "
+            f"the file {output}_warnings.nci"
+        )
+        click.echo()
+
     atom_connectivity_warnings = check_atomic_connectivity(atoms, G)
     if atom_connectivity_warnings:
         click.echo(click.style("\n[!] Your structure has several "
@@ -256,7 +268,8 @@ def geom(input_file, output, angle_tol_hb, angle_tol, confidence,
     ext = os.path.splitext(input_file)[1]
     geom_output(G, filename=output, ext=ext,
                 connect_warnings=atom_connectivity_warnings,
-                spatial_warnings=spatial_warnings)
+                spatial_warnings=spatial_warnings,
+                disorder_warnings=disorder_warnings)
     click.echo(f"Report written to {output}.nci!\n\n Buy developer a coffee")
 
 

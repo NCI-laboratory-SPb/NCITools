@@ -58,7 +58,8 @@ def output(
     correlation_hb=universal_1_hb,
     correlation_sb=universal_1_sb,
     connect_warnings: list[str] = None,
-    spatial_warnings: list[str] = None
+    spatial_warnings: list[str] = None,
+    disorder_warnings: list[str] = None,
 ) -> None:
     """
     Write a formatted ``.nci`` report summarising all detected interactions.
@@ -81,6 +82,11 @@ def output(
     spatial_warnings : list[str], optional
         Spatial clashes and undesirable intersections of bonds
         These warnings are written to ``f"{filename}_warnings.nci"``.
+    disorder_warnings : list[str]
+        Crystallographic disorder and fractional-occupancy notices
+        (e.g., filtered minor conformers, substitutional disorder, or
+        masked bulk solvent) recorded while parsing ``.cif`` files.
+        These warnings are written to ``f"{filename}_warnings.nci"``.
     """
     edges_by_type = _group_edges_by_type(G)
     sections = _build_sections(correlation_hb, correlation_sb)
@@ -98,7 +104,7 @@ def output(
             if rows:
                 _write_section(f, section, rows)
 
-        if connect_warnings or spatial_warnings:
+        if connect_warnings or spatial_warnings or disorder_warnings:
             with open(f"{filename}_warnings.nci", "w", encoding="utf-8") as warn:
                 warn.write("=" * 155 + "\n")
                 warn.write("CHECK YOUR STRUCTURE. IT HAS:" + "\n")
@@ -108,6 +114,8 @@ def output(
                     _write_warning(warn, connect_warnings)
                 if spatial_warnings:
                     _write_warning(warn, spatial_warnings)
+                if disorder_warnings:
+                    _write_warning(warn, disorder_warnings)
 
         _recommended_citings(f)
         _write_quote(f)
