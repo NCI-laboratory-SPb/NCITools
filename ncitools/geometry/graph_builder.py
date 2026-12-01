@@ -28,6 +28,7 @@ from ncitools.geometry.geom import (
     best_fit_plane,
     calculate_homa,
     planarity_metrics,
+    unwrap_cycle_coords
 )
 
 
@@ -221,7 +222,9 @@ def _add_aromatic_centres(
         if not (min_cycle_size <= ring_size <= max_cycle_size):
             continue
 
-        coords = atoms.positions[cycle]
+        coords = unwrap_cycle_coords(atoms, cycle)
+        if coords is None:
+            continue
 
         rms, max_dev = planarity_metrics(coords)
         if rms > planarity_tol:
@@ -311,12 +314,15 @@ def _is_planar_centre(
     Return True if ``atom_idx`` lies within ``tolerance`` ångströms of
     the plane defined by its covalent/coordination neighbours.
     """
-    n_pos = atoms.positions[atom_idx]
+
     neighbors = list(neighbour
             for neighbour in G.neighbors(atom_idx)
             if G.edges[atom_idx, neighbour].get("bond_type") in ("covalent", "coordination"))
 
-    p1, p2, p3 = [p - n_pos for p in atoms.positions[neighbors]]
+    p1, p2, p3 = [
+        atoms.get_distance(atom_idx, nbr, mic=bool(np.any(atoms.pbc)), vector=True)
+        for nbr in neighbors
+    ]
     length = lambda x: np.linalg.norm(x)
 
     center = (p1/length(p1) + p2/length(p2) + p3/length(p3)) / 3

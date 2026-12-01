@@ -120,3 +120,30 @@ def plane_deviation(
 ) -> float:
     """Signed distance from ``point`` to the plane through ``plane_point``."""
     return float(np.dot(np.asarray(point) - plane_point, plane_normal))
+
+
+
+def unwrap_cycle_coords(
+    atoms: Atoms,
+    cycle: Sequence[int],
+    closure_tol: float = 1e-3,
+) -> Optional[np.ndarray]:
+    """
+    Unwrap cycle coordinates across PBC along consecutive ring bonds.
+
+    Returns ``None`` if the unwrapped path does not close back onto the
+    first atom (which filters out infinite periodic chains).
+    """
+    if not np.any(atoms.pbc):
+        return atoms.positions[list(cycle)].copy()
+
+    coords = [atoms.positions[cycle[0]].copy()]
+    for i, j in zip(cycle, cycle[1:]):
+        step = atoms.get_distance(i, j, mic=True, vector=True)
+        coords.append(coords[-1] + step)
+
+    closing = atoms.get_distance(cycle[-1], cycle[0], mic=True, vector=True)
+    if np.linalg.norm((coords[-1] + closing) - coords[0]) > closure_tol:
+        return None
+
+    return np.asarray(coords, dtype=float)
