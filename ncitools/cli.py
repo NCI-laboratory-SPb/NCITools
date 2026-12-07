@@ -16,6 +16,7 @@ Future releases will add the topological (``top``), quantum-chemical
 from __future__ import annotations
 
 import os
+from ase.io import write
 import click
 from pathlib import Path
 
@@ -258,7 +259,14 @@ def geom(input_file, output, angle_tol_hb, angle_tol, confidence,
                        f"the file {output}_warnings.nci")
             click.echo()
 
-
+    # ---------------------------------------------------------------------- #
+    # Saves the final .cif file in P1 structure that was analyzed by NCITools
+    # if there were disorders groups in the structure.
+    # ---------------------------------------------------------------------- #
+    if Path(input_file).suffix.lower() == ".cif" and disorder_warnings:
+        p1_path = f"{output}_p1.cif"
+        write(p1_path, atoms)
+        click.echo(f"Saved analyzed P1 structure to {p1_path}")
 
     # ------------------------------------------------------------------ #
     # Terminal summary and report
