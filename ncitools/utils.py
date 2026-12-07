@@ -159,7 +159,6 @@ def get_symbol(z):
 #  CIF loading and disorder filtering
 # --------------------------------------------------------------------------- #
 OCCUPANCY_TOL = 1e-3
-DISORDER_OVERLAP_FACTOR = 0.60
 
 def _parse_occupancy(value):
     """Parse CIF occupancy values including uncertainties"""
@@ -178,14 +177,14 @@ def _parse_occupancy(value):
 
 def _filter_cif_disorder_groups(block):
     """
-    Keep only the major disorder group per assembly before symmetry expansion.
-    Ordered atoms (group '.', '?', '0') and unassigned negative SHELXL groups
-    (PART < 0) are preserved for ASE expansion and post-symmetry overlap pruning.
+    Filter CIF sites before symmetry expansion: keep ordered atoms ('.', '?', '0')
+    and the major positive disorder group per assembly, and exclude negative SHELXL
+    groups (PART < 0).
     """
     tags = dict(block._tags)
     xs = tags.get("_atom_site_fract_x")
     if xs is None:
-        xs = tags.get("_atom_site_Cartn_x")
+        xs = tags.get("_atom_site_cartn_x")
     if not isinstance(xs, (list, np.ndarray)) or len(xs) == 0:
         return block, []
 
@@ -204,7 +203,7 @@ def _filter_cif_disorder_groups(block):
 
     assembly_map = {}
     ordered_indices = set()
-    negative_groups = set()
+    negative_groups = {}
 
     for idx in range(n_sites):
         grp = str(groups[idx]).strip()
@@ -214,26 +213,20 @@ def _filter_cif_disorder_groups(block):
 
         asm = str(assemblies[idx]).strip() or "."
         if grp.startswith("-"):
-            negative_groups.add(grp)
-            # Without an explicit assembly, PART -1 / -2 are independent special-position
-            # fragments and must not compete with each other or with PART 1/2
-            if asm in (".", "?"):
-                ordered_indices.add(idx)
-                continue
+            negative_groups.setdefault((asm, grp), []).append(idx)
+            continue
+        else:
+            assembly_map.setdefault(asm, {}).setdefault(grp, []).append(idx)
 
-        assembly_map.setdefault(asm, {}).setdefault(grp, []).append(idx)
+    if not assembly_map and not negative_groups:
+        return block, []
+
 
     warnings = []
-    if negative_groups:
-        warnings.append(
-            f"WARNING: Negative SHELXL disorder group(s) {sorted(negative_groups)} "
-            "detected (special-position disorder); symmetry overlaps will be pruned."
-        )
-
-    if not assembly_map:
-        return block, warnings
-
+    labels = tags.get("_atom_site_label")
+    has_labels = isinstance(labels, (list, np.ndarray)) and len(labels) == n_sites
     kept_indices = set(ordered_indices)
+    resolved_major_indices = set()
 
     for asm, grp_dict in assembly_map.items():
         # Use MAX occupancy per group so special-position atoms (e.g. 0.5 * occ)
@@ -247,13 +240,31 @@ def _filter_cif_disorder_groups(block):
 
         dropped = [g for g in grp_dict if g != major_grp]
         if dropped:
-            n_dropped = sum(len(grp_dict[g]) for g in dropped)
+            resolved_major_indices.update(grp_dict[major_grp])
+            dropped_indices = [i for g in sorted(dropped) for i in grp_dict[g]]
             dropped_desc = ", ".join(f"'{g}' (occ={stats[g]:.2f})" for g in sorted(dropped))
+            label_note = ""
+            if has_labels:
+                preview = ", ".join(str(labels[i]) for i in dropped_indices)
+                label_note = f" [{preview}]"
             warnings.append(
                 f"WARNING: CIF disorder assembly '{asm}': kept major group "
                 f"'{major_grp}' (occ={stats[major_grp]:.2f}), removed minor "
-                f"group(s) {dropped_desc} ({n_dropped} site(s))."
+                f"group(s) {dropped_desc} ({len(dropped_indices)} CIF site(s){label_note})."
             )
+
+    for (asm, grp), idxs in sorted(negative_groups.items()):
+        max_occ = float(max(_parse_occupancy(occs[i]) for i in idxs))
+        label_note = ""
+        if has_labels:
+            preview = ", ".join(str(labels[i]) for i in idxs)
+            label_note = f" [{preview}]"
+        warnings.append(
+            f"WARNING: CIF negative disorder group '{grp}' (assembly '{asm}', "
+            f"occ={max_occ:.2f}): excluded from final structure "
+            f"({len(idxs)} CIF site(s){label_note}); special-position disorder "
+            "(PART < 0) is not included."
+        )
 
     keep_sorted = sorted(kept_indices)
     if len(keep_sorted) == n_sites:
@@ -271,94 +282,69 @@ def _filter_cif_disorder_groups(block):
         else:
             filtered_tags[key] = val
 
+    # Normalize occupancy to 1 for major-group sites whose minor partners were removed
+    if "_atom_site_occupancy" in filtered_tags and resolved_major_indices:
+        filtered_tags["_atom_site_occupancy"] = [
+            1.0 if orig_idx in resolved_major_indices else val
+            for orig_idx, val in zip
+            (keep_sorted, filtered_tags["_atom_site_occupancy"])
+        ]
+
     return CIFBlock(block.name, filtered_tags), warnings
 
 
-def _resolve_residual_occupancy(atoms,
-                                overlap_factor=DISORDER_OVERLAP_FACTOR):
+def _resolve_residual_occupancy(atoms):
     """
-    Enforce the major element on substitutional disorder sites and prune
-    unphysically overlapping fractional-occupancy atoms after symmetry expansion.
+    Post-symmetry occupancy check:
+    - enforce the highest-occupancy species on substitutional sites (EXYZ),
+    - report any remaining fractional-occupancy atoms (< 1.0) without modifying geometry.
     """
     occ_map = atoms.info.get("occupancy", {})
     if not occ_map:
         return atoms, []
 
     warnings = []
-    tags = atoms.get_tags()
+    site_kinds = atoms.arrays.get("spacegroup_kinds")
     symbols = atoms.get_chemical_symbols()
-    atom_occ = np.ones(len(atoms), dtype=float)
-    reported_sub_tags = set()
+    reported_sub_kinds = set()
+    partial_sites = {}
+    occ_limit = 1.0 - OCCUPANCY_TOL
 
-    for i, (tag, sym) in enumerate(zip(tags, symbols)):
-        entry = occ_map.get(str(tag), occ_map.get(tag, {}))
+    for i, (kind, sym) in enumerate(zip(site_kinds, symbols)):
+        entry = occ_map.get(str(kind), occ_map.get(kind, {}))
         if not entry:
             continue
 
         # Explicitly enforce the highest-occupancy species on mixed sites (EXYZ)
         if len(entry) > 1:
-            major_sym = max(entry, key=lambda el: (round(float(entry[el]), 6), el))
+            major_sym = min(entry, key=lambda el: (-round(float(entry[el]), 6), el))
             if sym != major_sym:
                 atoms[i].symbol = major_sym
-                symbols[i] = major_sym
                 sym = major_sym
-            if tag not in reported_sub_tags:
-                reported_sub_tags.add(tag)
+            if kind not in reported_sub_kinds:
+                reported_sub_kinds.add(kind)
                 comp = ", ".join(f"{el}:{float(val):.2f}" for el, val in entry.items())
                 warnings.append(
-                    f"WARNING: Substitutional disorder at crystallographic site {tag} "
+                    f"WARNING: Substitutional disorder at crystallographic site {kind} "
                     f"({comp}); kept major species '{sym}'."
                 )
 
-        atom_occ[i] = float(entry.get(sym, 1.0))
+        total_occ = sum(float(v) for v in entry.values())
+        if total_occ < occ_limit:
+            if kind not in partial_sites:
+                partial_sites[kind] = [sym, total_occ, 0]
+            partial_sites[kind][2] += 1
 
-    occ_limit = 1.0 - OCCUPANCY_TOL
-    if np.any(atom_occ < occ_limit):
-        max_cutoff = max(
-            1.0,
-            2.0 * overlap_factor * max(RADII.get(s, 1.5) for s in set(symbols)),
+    if partial_sites:
+        total_partial = sum(item[2] for item in partial_sites.values())
+        items = list(partial_sites.values())
+        preview = ", ".join(
+            f"{sym}(occ={occ:.2f}, x{cnt})" for sym, occ, cnt in items)
+        warnings.append(
+                f"WARNING: {total_partial} atom(s) retain fractional occupancy (< 1.0) "
+                "after symmetry expansion (special positions, partial solvent, or "
+                f"untagged disorder): {preview}; kept as-is."
         )
-        i_list, j_list, d_list = neighbor_list("ijd", atoms, cutoff=max_cutoff)
-
-        overlaps = []
-        for i, j, d in zip(i_list, j_list, d_list):
-            if i >= j:
-                continue
-            if atom_occ[i] >= occ_limit and atom_occ[j] >= occ_limit:
-                continue  # full-occupancy clash is left for check_spatial_clashes
-            limit = overlap_factor * (RADII.get(symbols[i], 1.5) + RADII.get(symbols[j], 1.5))
-            if d < limit:
-                overlaps.append((float(d), int(i), int(j)))
-
-        overlaps.sort(key=lambda item: item[0])
-        removed = set()
-
-        for d, i, j in overlaps:
-            if i in removed or j in removed:
-                continue
-            drop = i if atom_occ[i] < atom_occ[j] else j
-            removed.add(drop)
-
-        if removed:
-            keep_mask = [idx not in removed for idx in range(len(atoms))]
-            removed_summary = ", ".join(
-                f"{symbols[idx]}(occ={atom_occ[idx]:.2f})" for idx in sorted(removed)[:8]
-            )
-            if len(removed) > 8:
-                removed_summary += f", ... (+{len(removed) - 8} more)"
-            warnings.append(
-                f"WARNING: Removed {len(removed)} overlapping fractional-occupancy "
-                f"atom(s) after symmetry expansion: {removed_summary}."
-            )
-            atoms = atoms[keep_mask]
-            atom_occ = atom_occ[keep_mask]
-
-        remaining_partial = int(np.sum(atom_occ < occ_limit))
-        if remaining_partial > 0:
-            warnings.append(
-                f"WARNING: {remaining_partial} atom(s) retain fractional occupancy "
-                "(< 1.0) without steric overlap (partial solvent or special positions); kept as-is."
-            )
 
     return atoms, warnings
 
