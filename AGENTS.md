@@ -63,7 +63,6 @@ ncitools/
       _common.py      # shared element sets and angle logic
   topology/           # experimental QTAIM path, not in the CLI yet
     topology.py
-    OLD_graph_builder.py  # legacy, do not delete without asking
 tests/
   conftest.py         # ASE Atoms fixtures + tmp_xyz helper
   test_*.py

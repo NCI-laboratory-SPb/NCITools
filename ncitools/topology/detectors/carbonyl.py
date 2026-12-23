@@ -13,6 +13,7 @@ from tqdm import tqdm
 from ncitools.constants import BOHR_TO_ANGSTROM, ANGSTROM_TO_BOHR
 from ncitools.utils import get_symbol
 
+from ..soft import ase_atoms, carbonyl_score
 from ..topology import _angle, _bcp_properties
 from ._common import (
     _collect_classified_bcp_positions,
@@ -64,20 +65,26 @@ def find_carbonyl_interactions(
     angle_min: float = 90.0,
     angle_max: float = 130.0,
     position_tolerance: float = 0.10,
+    confidence_threshold: float = 0.2,
 ) -> nx.Graph:
     """
     Detect n→π* interactions with a carbonyl C=O.
 
     Geometry:
         donor Y ... C=O
-        Y···C ≤ 3.22 Å
-        Y···C–O angle = 95–125°
+        Y···C ≤ ``distance_cutoff``
+        Y···C–O angle inside ``angle_min``–``angle_max``
+
+    The confidence score mirrors the geometry detector, so the same contact
+    receives the same value in both modules.  Interactions with
+    ``confidence_score < confidence_threshold`` are not added.
     """
     if not bcps:
         return G
 
     coordinates = np.asarray([atom[1] for atom in atoms], dtype=float)
     symbols = [get_symbol(atom[0]) for atom in atoms]
+    ase = ase_atoms(atoms)
     carbonyls = _identify_carbonyl_carbons(G, atoms)
 
     classified_positions = _collect_classified_bcp_positions(G)
@@ -141,6 +148,12 @@ def find_carbonyl_interactions(
                         )
                     )
 
+        confidence, angle_rac = carbonyl_score(
+            ase, G, donor_oxygen, acceptor_carbon, float(angle),
+        )
+        if confidence < confidence_threshold:
+            continue
+
         attrs = {
             "bond_type": "carbonyl",
             "donor_oxygen": int(donor_oxygen),
@@ -151,6 +164,8 @@ def find_carbonyl_interactions(
             "distance": float(distance),
             "burgi_dunitz_angle": float(angle),
             "plane_angle": None if plane_angle is None else float(plane_angle),
+            "angle_rac": angle_rac,
+            "confidence_score": confidence,
         }
         attrs.update(_bcp_properties(bcp))
         G.add_edge(donor_oxygen, acceptor_carbon, **attrs)
