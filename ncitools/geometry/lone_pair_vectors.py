@@ -216,7 +216,7 @@ def _lp_for_three_neighbors(symbol, u):
     return {"mode": "vectors", "vectors": [-v_sum / np.linalg.norm(v_sum)]}
 
 
-def lone_pair_deviation_angle(atoms, G, acc_idx, donor_idx, lp_info=None):
+def lone_pair_deviation_angle(atoms, G, acc_idx, donor_idx=None, lp_info=None, target_vec=None):
     """
     Compute the deviation angle (in degrees, 0..180) between the acceptor->donor
     vector and the closest lone-pair direction on the acceptor atom.
@@ -233,7 +233,14 @@ def lone_pair_deviation_angle(atoms, G, acc_idx, donor_idx, lp_info=None):
     if mode == "none":
         return None
 
-    d_vec = _bond_vector(atoms, acc_idx, donor_idx)
+    if target_vec is not None:
+        d_vec = np.asarray(target_vec, dtype=float)
+    elif donor_idx is not None:
+        d_vec = _bond_vector(atoms, acc_idx, donor_idx)
+    else:
+        return None
+
+
     d_norm = np.linalg.norm(d_vec)
     if d_norm < 1e-8:
         return None
