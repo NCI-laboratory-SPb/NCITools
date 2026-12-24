@@ -66,7 +66,7 @@ def hb_5(r, contact_type):
     elif 'O-H...O' in contact_type:
         return np.maximum(0, -23.6 * r + 48.9) # R^2 = 0.954
     elif 'C-H...O' in contact_type:
-        return 0, 2181.6 * np.exp(-3.175 * r) # R^2 = 0.967
+        return 2181.6 * np.exp(-3.175 * r) # R^2 = 0.967
     else:
         return 0
 
@@ -321,10 +321,10 @@ def Rudenko_2026_ED(rho, contact_type='C-H...O'):
     """
 
     if contact_type=='C-H...O':
-        return -323.0 * rho + 0.33
+        return 323.0 * rho - 0.33
 
     elif contact_type=='C-H...N':
-        return -239.55 * rho + 0.49
+        return 239.55 * rho - 0.49
 
     else:
         return None
@@ -333,7 +333,7 @@ def correlation_1(rho, contact_type):
     """Default energy estimator: uses Rudenko for C–H···X, else Emamian."""
 
     if contact_type=='C-H...O' or contact_type=='C-H...N':
-        return -Rudenko_2026_ED(rho, contact_type)
+        return Rudenko_2026_ED(rho, contact_type)
 
     else:
         return Emamian_2019(rho)
