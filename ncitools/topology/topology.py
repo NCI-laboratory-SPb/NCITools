@@ -10,7 +10,7 @@ from concurrent.futures import ProcessPoolExecutor
 from typing import List, Tuple, Optional, Dict, Any
 
 import numpy as np
-from numpy.linalg import eigvalsh, norm, solve
+from numpy.linalg import eigh, norm, solve
 from scipy.ndimage import spline_filter
 from scipy.spatial import cKDTree
 from tqdm import tqdm
@@ -38,8 +38,9 @@ def bond_cutoff_angstrom(
     """
     Maximum distance used for a geometry-based covalent assignment.
 
-    The value is deliberately somewhat generous because the purpose
-    is screening, not rigorous bond-order determination.
+    ``bias`` is an additive tolerance in Angstrom.  The value is
+    deliberately somewhat generous because the purpose is screening,
+    not rigorous bond-order determination.
     """
     return bias + covalent_radius(symbol1) + covalent_radius(symbol2)
 
@@ -447,13 +448,73 @@ def _angle(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> Optional[float]:
     return float(np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0))))
 
 
+# ----------------------------------------------------------------------------
+# Hessian alignment
+# ----------------------------------------------------------------------------
+
+def positive_hessian_eigenvector(
+    hessian: np.ndarray,
+    eig_tol: float = 1.0e-8,
+) -> Optional[np.ndarray]:
+    """
+    Return the eigenvector of the single positive Hessian eigenvalue.
+
+    At a (3,-1) critical point the Hessian eigenvalues, sorted in
+    ascending order, are ``lambda1 <= lambda2 < 0 < lambda3``.  The
+    eigenvector belonging to ``lambda3`` points along the bond path,
+    i.e. it is the direction that should be collinear with A-B.
+
+    Returns ``None`` when the Hessian does not have exactly one clearly
+    positive and two clearly negative eigenvalues.
+    """
+    eigs, vecs = eigh(np.asarray(hessian, dtype=float))
+    if eigs.size != 3:
+        raise ValueError("Hessian must be three-dimensional.")
+    if eigs[2] <= eig_tol or eigs[1] >= -eig_tol:
+        return None
+    return vecs[:, 2].copy()
+
+
+def pair_alignment_cosine(
+    a: np.ndarray,
+    b: np.ndarray,
+    eigenvector: Optional[np.ndarray],
+) -> Optional[float]:
+    """
+    Absolute cosine between the A-B direction and a Hessian eigenvector.
+
+    The sign of an eigenvector is arbitrary, so ``abs`` is used to keep
+    the result in ``[0, 1]``: 0 means perpendicular, 1 means collinear.
+    Returns ``None`` for degenerate input (zero-length A-B or vector).
+    """
+    if eigenvector is None:
+        return None
+    ab = np.asarray(b, dtype=float) - np.asarray(a, dtype=float)
+    vec = np.asarray(eigenvector, dtype=float)
+    ab_norm = norm(ab)
+    vec_norm = norm(vec)
+    if ab_norm <= 1.0e-12 or vec_norm <= 1.0e-12:
+        return None
+    cosine = abs(float(np.dot(ab / ab_norm, vec / vec_norm)))
+    return float(np.clip(cosine, 0.0, 1.0))
+
+
 def pair_geometry(
     r: np.ndarray,
     a: np.ndarray,
     b: np.ndarray,
+    eigenvector: Optional[np.ndarray] = None,
 ) -> Optional[Dict[str, float]]:
     """
     Calculate geometry of point r relative to atom pair A-B.
+
+    Parameters
+    ----------
+    r, a, b
+        Cartesian positions in the same units (Bohr internally).
+    eigenvector
+        Optional eigenvector of the positive Hessian eigenvalue at r.
+        When supplied, the alignment cosine is added to the result.
 
     Returns
     -------
@@ -465,6 +526,7 @@ def pair_geometry(
         projection
         line_distance
         projection_fraction
+        alignment       (``None`` when no eigenvector was supplied)
     """
     r = np.asarray(r, dtype=float)
     a = np.asarray(a, dtype=float)
@@ -482,6 +544,7 @@ def pair_geometry(
     line_distance = norm(r - closest)
     fraction = projection / d
     angle = _angle(a, r, b)
+    alignment = pair_alignment_cosine(a, b, eigenvector)
 
     return {
         "distance_a": norm(r - a),
@@ -491,6 +554,7 @@ def pair_geometry(
         "projection": projection,
         "projection_fraction": fraction,
         "line_distance": line_distance,
+        "alignment": alignment,
     }
 
 
@@ -499,12 +563,17 @@ def valid_bcp_pair_geometry(
     min_angle: float = 140.0,
     projection_margin: float = 0.20,
     max_line_fraction: float = 0.35,
+    min_alignment: Optional[float] = 0.9,
 ) -> bool:
     """
     Decide whether a CP is geometrically associated with A-B.
 
     This is deliberately permissive enough to allow curved/anisotropic
     density paths, but rejects obviously unrelated stationary points.
+
+    ``min_alignment`` is an optional additional filter on the cosine
+    between the A-B direction and the positive Hessian eigenvector.
+    ``None`` disables it, keeping pure proximity behaviour.
     """
     if geometry is None:
         return False
@@ -517,6 +586,10 @@ def valid_bcp_pair_geometry(
         return False
     if geometry["line_distance"] > max_line_fraction * geometry["atom_distance"]:
         return False
+    if min_alignment is not None:
+        alignment = geometry.get("alignment")
+        if alignment is None or alignment < min_alignment:
+            return False
     return True
 
 
@@ -525,8 +598,24 @@ def valid_bcp_pair_geometry(
 # ----------------------------------------------------------------------------
 
 def make_midpoint_seed(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """Return the midpoint of the segment AB as the only starting point."""
+    """Return the midpoint of the segment AB as the primary starting point."""
     return 0.5 * (np.asarray(a) + np.asarray(b))
+
+
+def make_seed_points(a: np.ndarray, b: np.ndarray) -> List[np.ndarray]:
+    """
+    Starting points along A-B, midpoint first.
+
+    ``0.5`` is the chemically natural seed for a bond path.  ``0.75`` and
+    ``0.25`` are fallbacks for pairs whose midpoint lies inside a
+    neighbouring covalent bond or on a nearly flat ridge, where the
+    Newton search can stall before reaching the BCP (for example a
+    hydrogen bond O-H...A when the pair is H...A).
+    """
+    a = np.asarray(a, dtype=float)
+    b = np.asarray(b, dtype=float)
+    ab = b - a
+    return [a + fraction * ab for fraction in (0.5, 0.75, 0.25)]
 
 
 # ----------------------------------------------------------------------------
@@ -549,7 +638,9 @@ def newton_stationary_point(
     Returns
     -------
     dict or None
-        Contains position, gradient norm, iterations, eigenvalues.
+        Contains position, gradient norm, iterations, eigenvalues and
+        the corresponding eigenvectors (columns, ascending eigenvalue
+        order).
     """
     r = np.asarray(r0, dtype=float).copy()
     best_r = None
@@ -570,7 +661,7 @@ def newton_stationary_point(
             return None
 
         if gnorm <= grad_tol:
-            eigs = eigvalsh(hess)
+            eigs, vecs = eigh(hess)
             return {
                 "position": r.copy(),
                 "rho": float(rho),
@@ -578,6 +669,7 @@ def newton_stationary_point(
                 "grad_norm": float(gnorm),
                 "hessian": hess.copy(),
                 "eigenvalues": eigs,
+                "eigenvectors": vecs,
                 "iterations": iteration + 1,
             }
 
@@ -637,8 +729,9 @@ def _search_pair_worker(args: Tuple[int, int, np.ndarray, np.ndarray, Dict]) -> 
     """
     Worker function.
 
-    Performs exactly one Newton search starting from the midpoint.
-    Returns a single candidate if a valid (3,-1) CP is found.
+    Tries the midpoint seed first; if it does not yield a valid (3,-1)
+    CP, retries from off-centre seeds along A-B.  Returns at most one
+    candidate per atom pair.
     """
     atom1_idx, atom2_idx, atom1_position, atom2_position, settings = args
     interp = _WORKER_INTERP
@@ -647,49 +740,59 @@ def _search_pair_worker(args: Tuple[int, int, np.ndarray, np.ndarray, Dict]) -> 
 
     a = np.asarray(atom1_position, dtype=float)
     b = np.asarray(atom2_position, dtype=float)
-    seed = make_midpoint_seed(a, b)
 
-    result = newton_stationary_point(
-        interp, seed,
-        grad_tol=settings["grad_tol"],
-        max_iter=settings["max_iter"],
-        damping=True,
-        max_step_bohr=settings["max_step_bohr"],
-    )
-    if result is None:
-        return []
+    for seed in make_seed_points(a, b):
+        result = newton_stationary_point(
+            interp, seed,
+            grad_tol=settings["grad_tol"],
+            max_iter=settings["max_iter"],
+            damping=True,
+            max_step_bohr=settings["max_step_bohr"],
+        )
+        if result is None:
+            continue
 
-    geometry = pair_geometry(result["position"], a, b)
-    if not valid_bcp_pair_geometry(
-        geometry,
-        min_angle=settings["min_bcp_angle"],
-        projection_margin=settings["projection_margin"],
-        max_line_fraction=settings["max_line_fraction"],
-    ):
-        return []
+        eigs = result["eigenvalues"]
+        rank, signature, cp_type = classify_hessian(eigs, eig_tol=settings["eig_tol"])
+        if cp_type != "(3,-1)":
+            continue
 
-    eigs = result["eigenvalues"]
-    rank, signature, cp_type = classify_hessian(eigs, eig_tol=settings["eig_tol"])
-    if cp_type != "(3,-1)":
-        return []
+        # The eigenvector of the single positive eigenvalue points along
+        # the bond path and should be collinear with A-B.
+        eigenvectors = result.get("eigenvectors")
+        eigenvector = eigenvectors[:, 2].copy() if eigenvectors is not None else None
 
-    candidate = {
-        "position": result["position"].copy(),
-        "rho": float(result["rho"]),
-        "grad_norm": float(result["grad_norm"]),
-        "eigenvalues": eigs.copy(),
-        "laplacian": float(np.sum(eigs)),
-        "ellipticity": (float(eigs[0] / eigs[1] - 1.0) if abs(eigs[1]) > settings["eig_tol"] else 0.0),
-        "atom1": int(atom1_idx),
-        "atom2": int(atom2_idx),
-        "pair_distance": float(geometry["atom_distance"]),
-        "pair_angle": float(geometry["angle"]),
-        "line_distance": float(geometry["line_distance"]),
-        "projection_fraction": float(geometry["projection_fraction"]),
-        "distance_a": float(geometry["distance_a"]),
-        "distance_b": float(geometry["distance_b"]),
-    }
-    return [candidate]
+        geometry = pair_geometry(result["position"], a, b, eigenvector=eigenvector)
+        if not valid_bcp_pair_geometry(
+            geometry,
+            min_angle=settings["min_bcp_angle"],
+            projection_margin=settings["projection_margin"],
+            max_line_fraction=settings["max_line_fraction"],
+            min_alignment=settings.get("min_alignment"),
+        ):
+            continue
+
+        alignment = geometry["alignment"]
+
+        return [{
+            "position": result["position"].copy(),
+            "rho": float(result["rho"]),
+            "grad_norm": float(result["grad_norm"]),
+            "eigenvalues": eigs.copy(),
+            "laplacian": float(np.sum(eigs)),
+            "ellipticity": (float(eigs[0] / eigs[1] - 1.0) if abs(eigs[1]) > settings["eig_tol"] else 0.0),
+            "atom1": int(atom1_idx),
+            "atom2": int(atom2_idx),
+            "pair_distance": float(geometry["atom_distance"]),
+            "pair_angle": float(geometry["angle"]),
+            "line_distance": float(geometry["line_distance"]),
+            "projection_fraction": float(geometry["projection_fraction"]),
+            "distance_a": float(geometry["distance_a"]),
+            "distance_b": float(geometry["distance_b"]),
+            "alignment": (None if alignment is None else float(alignment)),
+        }]
+
+    return []
 
 
 # ----------------------------------------------------------------------------
@@ -698,8 +801,13 @@ def _search_pair_worker(args: Tuple[int, int, np.ndarray, np.ndarray, Dict]) -> 
 
 def _compute_bcp_score(bcp: Dict) -> float:
     """
-    Compute a geometry score for a BCP candidate.
-    Lower is better.
+    Geometric penalty for a BCP candidate. Lower is better.
+
+    Alignment is deliberately not part of this score: it is a hard gate
+    applied in :func:`valid_bcp_pair_geometry` before a candidate reaches
+    deduplication.  Among the pairs that pass the gate, the one whose
+    atoms give the most bond-like geometry (distance, angle, line and
+    projection penalties) is selected.
     """
     distance_penalty = bcp["distance_a"] + bcp["distance_b"]
     angle = bcp["pair_angle"]
@@ -713,6 +821,7 @@ def _compute_bcp_score(bcp: Dict) -> float:
         proj_penalty += abs(proj)
     elif proj > 1.0:
         proj_penalty += proj - 1.0
+
     return distance_penalty + line_penalty + angle_penalty + proj_penalty
 
 
@@ -724,7 +833,9 @@ def deduplicate_bcps(
     Globally deduplicate BCP candidates by position.
 
     For each cluster of CPs within position_tol_bohr, keep the one
-    with the smallest geometry score (best pair assignment).
+    with the best geometric score (closest atoms, most bond-like
+    geometry).  All candidates have already passed the alignment gate
+    in :func:`valid_bcp_pair_geometry`.
 
     Returns a list of unique BCPs.
     """
@@ -795,6 +906,7 @@ def find_bcps_parallel(
     min_bcp_angle: float = 140.0,
     projection_margin: float = 0.20,
     max_line_fraction: float = 0.35,
+    min_alignment: Optional[float] = 0.9,
     max_step_angstrom: float = 0.75,
     dedup_tol_angstrom: float = 0.03,
 ) -> List[Dict]:
@@ -803,6 +915,14 @@ def find_bcps_parallel(
 
     Parameters are expressed in chemically intuitive units where
     possible; internally all geometry is converted to Bohr.
+
+    ``min_alignment`` is the minimum absolute cosine between the A-B
+    direction and the eigenvector of the single positive Hessian
+    eigenvalue (``[0, 1]``; higher means more collinear).  It acts as a
+    hard filter on pair assignment; pairs that pass it are ranked by
+    their geometric score.  Lower it (for example to 0.6-0.7) if real
+    BCPs are lost to spline noise; set it to ``None`` to disable the
+    filter.
     """
     pairs = generate_candidate_pairs(atoms, bcp_search_radius)
     if not pairs:
@@ -817,6 +937,7 @@ def find_bcps_parallel(
         "min_bcp_angle": min_bcp_angle,
         "projection_margin": projection_margin,
         "max_line_fraction": max_line_fraction,
+        "min_alignment": min_alignment,
         "max_step_bohr": max_step_angstrom * ANGSTROM_TO_BOHR,
     }
 
@@ -866,7 +987,7 @@ def classify_covalent_like(
     bcp: Dict,
     atoms: List[Tuple[int, np.ndarray]],
     rho_threshold: float = 0.089,
-    covalent_scale: float = 1.25,
+    tolerance: float = 0.2,
     require_negative_laplacian: bool = False,
 ) -> bool:
     """
@@ -880,8 +1001,9 @@ def classify_covalent_like(
 
     AND
 
-        atom distance <=
-        covalent_scale * (r_cov(A) + r_cov(B))
+        atom distance <= r_cov(A) + r_cov(B) + tolerance
+
+    ``tolerance`` is an additive slack in Angstrom.
 
     Optionally the Laplacian can also be required to be negative.
 
@@ -892,7 +1014,7 @@ def classify_covalent_like(
     symbol_i = get_symbol(atoms[i][0])
     symbol_j = get_symbol(atoms[j][0])
     distance_angstrom = bcp["pair_distance"] * BOHR_TO_ANGSTROM
-    cutoff = bond_cutoff_angstrom(symbol_i, symbol_j, scale=covalent_scale)
+    cutoff = bond_cutoff_angstrom(symbol_i, symbol_j, bias=tolerance)
 
     if bcp["rho"] < rho_threshold:
         return False
@@ -928,12 +1050,15 @@ def find_nci(
     bcps: List[Dict],
     atoms: List[Tuple[int, np.ndarray]],
     rho_threshold: float = 0.089,
-    covalent_scale: float = 1.25,
+    tolerance: float = 0.2,
     require_negative_laplacian: bool = False,
     filter_artifacts: bool = True,
 ) -> Tuple[List[Dict], List[Dict]]:
     """
     Split BCPs into likely covalent and NCI sets.
+
+    ``tolerance`` is the additive slack (Angstrom) used by
+    :func:`classify_covalent_like` on top of the covalent radii sum.
 
     NCI set is additionally filtered to remove artefacts
     (negative Laplacian, excessive rho).
@@ -944,7 +1069,7 @@ def find_nci(
         if classify_covalent_like(
             bcp, atoms,
             rho_threshold=rho_threshold,
-            covalent_scale=covalent_scale,
+            tolerance=tolerance,
             require_negative_laplacian=require_negative_laplacian,
         ):
             bcps_covalent.append(bcp)
